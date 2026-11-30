@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
-import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.zip.Deflater
@@ -15,6 +14,7 @@ import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
 import org.apache.commons.compress.compressors.gzip.GzipParameters
 import org.apache.commons.csv.CSVFormat
 import org.apache.commons.csv.CSVPrinter
+import org.apache.pulsar.client.api.MessageId
 
 private val log = KotlinLogging.logger {}
 
@@ -35,9 +35,7 @@ class CsvFile(val path: Path, private val unitNumber: String, csvHeader: List<St
                 .toMap()
     }
 
-    private val createdAt = Instant.now()
-
-    fun getCreatedAgo(): Duration = Duration.between(createdAt, Instant.now())
+    private val lock = Any()
 
     private var csvPrinter: CSVPrinter? =
         CSVPrinter(
@@ -60,23 +58,35 @@ class CsvFile(val path: Path, private val unitNumber: String, csvHeader: List<St
     private var minNtpTime: ZonedDateTime? = null
     private var maxNtpTime: ZonedDateTime? = null
 
-    fun writeRow(csvRow: CsvRow) {
-        if (!open) {
-            throw IllegalStateException("CsvFile was already closed")
+    private val messageIds = mutableListOf<MessageId>()
+
+    /**
+     * Writes a row and records the message it came from. Returns false if the file has already been
+     * closed (e.g. picked up for upload) so the caller can retry with a fresh file instead of
+     * losing the message.
+     */
+    fun writeRow(csvRow: CsvRow, messageId: MessageId): Boolean =
+        synchronized(lock) {
+            if (!open) {
+                return false
+            }
+
+            csvPrinter!!.printRecord(csvRow.asList())
+            messageIds.add(messageId)
+
+            rowCount++
+            if (minNtpTime == null || (csvRow.ntpTime != null && csvRow.ntpTime < minNtpTime)) {
+                minNtpTime = csvRow.ntpTime
+            }
+            if (maxNtpTime == null || (csvRow.ntpTime != null && csvRow.ntpTime > minNtpTime)) {
+                maxNtpTime = csvRow.ntpTime
+            }
+
+            lastModified = System.nanoTime()
+            true
         }
 
-        csvPrinter!!.printRecord(csvRow.asList())
-
-        rowCount++
-        if (minNtpTime == null || (csvRow.ntpTime != null && csvRow.ntpTime < minNtpTime)) {
-            minNtpTime = csvRow.ntpTime
-        }
-        if (maxNtpTime == null || (csvRow.ntpTime != null && csvRow.ntpTime > minNtpTime)) {
-            maxNtpTime = csvRow.ntpTime
-        }
-
-        lastModified = System.nanoTime()
-    }
+    fun getMessageIds(): List<MessageId> = synchronized(lock) { messageIds.toList() }
 
     fun getTags(): Map<String, String> {
         val tags = mutableMapOf<String, String>()
@@ -93,12 +103,13 @@ class CsvFile(val path: Path, private val unitNumber: String, csvHeader: List<St
 
     fun getLastModifiedAgo(): Duration = Duration.ofNanos(System.nanoTime() - lastModified)
 
-    override fun close() {
-        if (open) {
-            csvPrinter?.close(true)
-            csvPrinter = null
-            Runtime.getRuntime().gc() // Is this needed?
+    override fun close() =
+        synchronized(lock) {
+            if (open) {
+                csvPrinter?.close(true)
+                csvPrinter = null
+                Runtime.getRuntime().gc() // Is this needed?
+            }
+            open = false
         }
-        open = false
-    }
 }
