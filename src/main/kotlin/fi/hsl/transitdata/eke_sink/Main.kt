@@ -55,7 +55,6 @@ fun main(vararg args: String) {
                 }
 
             val uploadAfterNotModified = config.getDuration("application.uploadAfterNotModified")
-            val uploadAfterCreated = config.getDuration("application.uploadAfterCreated")
             fun ack(msgId: MessageId) {
                 context.consumer!!
                     .acknowledgeAsync(msgId)
@@ -65,10 +64,9 @@ fun main(vararg args: String) {
                     }
                     .thenRun {}
             }
-            val csvService =
-                CsvService(dataDirectory, sink, ::ack, uploadAfterNotModified, uploadAfterCreated)
+            val csvService = CsvService(dataDirectory, sink, ::ack, uploadAfterNotModified)
 
-            val messageHandler = MessageHandler(csvService)
+            val messageHandler = MessageHandler(csvService, ::ack)
 
             app.launchWithHandler(messageHandler)
         }

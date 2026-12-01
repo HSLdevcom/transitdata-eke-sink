@@ -63,9 +63,9 @@ class MessageHandlerTest {
                     LocalSink(uploadDirectory),
                     mockConsumer::acknowledgeAsync,
                     uploadAfterNotModified = Duration.ofSeconds(1),
-                    uploadAfterCreated = Duration.ofSeconds(1),
                     tryUploadInterval = Duration.ofSeconds(2),
-                )
+                ),
+                mockConsumer::acknowledgeAsync,
             )
         handler.handleMessage(
             mock<Message<Any>> {
@@ -95,6 +95,51 @@ class MessageHandlerTest {
         assertEquals(1, directoryContent.size)
 
         Mockito.verify(mockConsumer, Mockito.times(1)).acknowledgeAsync(any<MessageId>())
+    }
+
+    @Test
+    fun unparseableMessageIsAcknowledged() {
+        val directory = temp.newFolder("eke").toPath()
+        val uploadDirectory = temp.newFolder("blobstorage").toPath()
+
+        val handler =
+            MessageHandler(
+                CsvService(
+                    directory,
+                    LocalSink(uploadDirectory),
+                    mockConsumer::acknowledgeAsync,
+                    uploadAfterNotModified = Duration.ofSeconds(1),
+                    tryUploadInterval = Duration.ofSeconds(2),
+                ),
+                mockConsumer::acknowledgeAsync,
+            )
+
+        // Payload shorter than the 12-byte MQTT header: parsing fails, but the message must still
+        // be
+        // acknowledged so it does not block the subscription.
+        handler.handleMessage(
+            mock<Message<Any>> {
+                on { data } doAnswer
+                    {
+                        Mqtt.RawMessage.newBuilder()
+                            .setPayload(ByteString.copyFrom(byteArrayOf(0, 1, 2, 3, 4)))
+                            .setTopic("eke/v1/sm5/15/A/stadlerUDP")
+                            .setSchemaVersion(1)
+                            .build()
+                            .toByteArray()
+                    }
+                on { properties } doReturn
+                    (Collections.singletonMap(
+                        fi.hsl.common.transitdata.TransitdataProperties
+                            .KEY_SOURCE_MESSAGE_TIMESTAMP_MS,
+                        java.time.Instant.now().toEpochMilli().toString(),
+                    ))
+                on { messageId } doReturn (mock<MessageId>())
+            }
+        )
+
+        Mockito.verify(mockConsumer, Mockito.times(1)).acknowledgeAsync(any<MessageId>())
+        assertEquals(0, Files.list(uploadDirectory).toList().size)
     }
 
     private fun getMessageContent(): ByteArray =
