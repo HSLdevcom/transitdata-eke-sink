@@ -68,7 +68,7 @@ dependencies {
     implementation "com.azure:azure-identity:1.13.3"
     implementation 'com.fasterxml.jackson.dataformat:jackson-dataformat-xml:2.17.2'
 
-    implementation "io.github.microutils:kotlin-logging:1.6.22"
+    implementation "io.github.microutils:kotlin-logging:3.0.5"
 
     implementation('fi.hsl:transitdata-common:3.2.0') {
         exclude group: 'javax.xml.bind', module: 'activation'
